@@ -7,8 +7,8 @@ better-sqlite3 11.5.0, Playwright 1.48.2.
 e2e. Python coverage 86%. All executed suites pass.
 
 Status legend: **PASS** = executed and green in this build; **PASS (local)** =
-the hosted CI workflow was not run (offline repo, no remote), but the exact
-command was executed locally through `scripts/ci_local.sh`.
+run through `scripts/ci_local.sh`. GitHub Actions now runs the same commands on
+every push.
 
 ## Matrix
 

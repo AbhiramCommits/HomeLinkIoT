@@ -1,8 +1,11 @@
 # AWS mapping
 
 HomeLinkIoT runs entirely on localhost. Every local component is named and
-shaped to map one-to-one onto a production AWS IoT consumer stack. This
-document is the contract for that mapping.
+shaped to match a part of an AWS IoT stack. This document is the plan for that
+move. It has not been tried, and `api/infra/template.yaml` is not enough on its
+own: the API still reads a SQLite file and speaks plain MQTT to the local
+broker, and the telemetry rule only republishes messages. The API needs a
+DynamoDB store and an IoT Core client first.
 
 ## Component map
 

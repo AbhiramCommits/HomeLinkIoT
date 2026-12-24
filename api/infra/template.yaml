@@ -6,7 +6,7 @@ Parameters:
   ApiKey:
     Type: String
     NoEcho: true
-    Default: dev-key
+    MinLength: 20
     Description: Value expected in the x-api-key header (local stand-in for a Cognito/IAM authorizer)
   MqttBrokerHost:
     Type: String
