@@ -230,11 +230,19 @@ def test_stop_returns_with_an_idle_client() -> None:
     _stop_with(prepare)
 
 
-def test_stop_returns_with_a_client_accepted_at_the_last_moment() -> None:
-    async def prepare(broker, reader, writer) -> None:
-        assert not broker._connections  # accepted by the OS, but its handler has not run yet
+def test_client_accepted_while_stopping_is_closed() -> None:
+    """Otherwise stop() would wait for a client it does not know about."""
 
-    _stop_with(prepare)
+    async def run() -> None:
+        broker = Broker(port=free_port())
+        await broker.start()
+        broker._stopping = True
+        reader, writer = await asyncio.open_connection("127.0.0.1", broker.port)
+        assert await asyncio.wait_for(reader.read(), timeout=5) == b""
+        writer.close()
+        await asyncio.wait_for(broker.stop(), timeout=5)
+
+    asyncio.run(run())
 
 
 def test_stop_returns_with_a_client_that_stopped_reading() -> None:
