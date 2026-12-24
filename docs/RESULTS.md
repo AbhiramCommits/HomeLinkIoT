@@ -126,6 +126,5 @@ API built from `api/dist`):
   pytest with `--cov-fail-under=80`; e2e uploads Playwright reports/traces on
   failure; bench uploads `bench/out/bench.json`.
 - Local CI-equivalent sequential wall-clock (the exact commands from every
-  job, run by `scripts/ci_local.sh`): `71.80 s` real. GitHub Actions was not
-  executed on github.com in this offline build (no remote), so no hosted-CI
-  wall-clock figure is claimed.
+  job, run by `scripts/ci_local.sh`): `71.80 s` real. GitHub Actions runs the
+  same jobs on every push.

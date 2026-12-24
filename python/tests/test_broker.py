@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import asyncio
 import time
 
 import pytest
 
-from homelink.broker.server import topic_matches
+from homelink.broker.server import Broker, topic_matches
 from homelink.protocol.packets import PublishPacket
-from tests.helpers import RawClient
+from tests.helpers import RawClient, free_port
 
 
 @pytest.mark.parametrize(
@@ -203,3 +204,52 @@ def test_unsubscribe_stops_delivery(broker) -> None:
         subscriber.recv(0.3)
     subscriber.disconnect()
     publisher.disconnect()
+
+
+def _stop_with(prepare) -> None:
+    """Start a broker, let ``prepare(broker, reader, writer)`` set up a client, then stop it."""
+
+    async def run() -> None:
+        broker = Broker(port=free_port())
+        await broker.start()
+        reader, writer = await asyncio.open_connection("127.0.0.1", broker.port)
+        try:
+            await prepare(broker, reader, writer)
+            await asyncio.wait_for(broker.stop(), timeout=5)
+        finally:
+            writer.transport.abort()
+
+    asyncio.run(run())
+
+
+def test_stop_returns_with_an_idle_client() -> None:
+    async def prepare(broker, reader, writer) -> None:
+        while not broker._connections:
+            await asyncio.sleep(0.01)
+
+    _stop_with(prepare)
+
+
+def test_client_accepted_while_stopping_is_closed() -> None:
+    """Otherwise stop() would wait for a client it does not know about."""
+
+    async def run() -> None:
+        broker = Broker(port=free_port())
+        await broker.start()
+        broker._stopping = True
+        reader, writer = await asyncio.open_connection("127.0.0.1", broker.port)
+        assert await asyncio.wait_for(reader.read(), timeout=5) == b""
+        writer.close()
+        await asyncio.wait_for(broker.stop(), timeout=5)
+
+    asyncio.run(run())
+
+
+def test_stop_returns_with_a_client_that_stopped_reading() -> None:
+    async def prepare(broker, reader, writer) -> None:
+        while not broker._connections:
+            await asyncio.sleep(0.01)
+        writer.transport.pause_reading()
+        next(iter(broker._connections)).writer.write(b"x" * 50_000_000)
+
+    _stop_with(prepare)
