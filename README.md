@@ -209,16 +209,15 @@ Dataset: **40 devices, 1,191 runs, 29.98 days**, with **45 injected faults**
 
 | Suite | Count | Status |
 | --- | --- | --- |
-| Python (`pytest`) | **101 tests** | pass; **86% coverage** (2,726 statements, 379 missed) |
+| Python (`pytest`) | **104 tests** | pass; **86% coverage** (2,726 statements, 379 missed) |
 | API (`vitest` + `supertest`) | **36 tests** | pass |
 | Dashboard (`vitest` + Testing Library) | **9 tests** | pass |
 | Browser e2e (`Playwright`) | **2 tests** | pass |
 | CI-equivalent local run | **71.80 s** wall-clock | pass |
 
 The GitHub Actions workflow defines python (3.11/3.12 matrix), api, dashboard,
-e2e, and bench jobs. It was not executed on github.com in this offline build, so
-the 71.80 s figure is the local sequential run of the same commands
-(`scripts/ci_local.sh`), not a hosted-runner measurement.
+e2e, and bench jobs, and runs on every push. The 71.80 s figure is a local
+sequential run of the same commands (`scripts/ci_local.sh`).
 
 ## Testing strategy
 

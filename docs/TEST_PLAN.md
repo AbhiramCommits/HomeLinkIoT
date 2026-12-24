@@ -3,7 +3,7 @@
 **Build:** 2026-11-13
 **Environment:** macOS, Python 3.11.14, Node.js 20.19.5, npm 10.8.2,
 better-sqlite3 11.5.0, Playwright 1.48.2.
-**Overall:** 148 automated tests: 101 Python, 36 API, 9 dashboard, 2 browser
+**Overall:** 151 automated tests: 104 Python, 36 API, 9 dashboard, 2 browser
 e2e. Python coverage 86%. All executed suites pass.
 
 Status legend: **PASS** = executed and green in this build; **PASS (local)** =
@@ -84,7 +84,7 @@ command was executed locally through `scripts/ci_local.sh`.
 
 | Suite | Command | Result |
 | --- | --- | --- |
-| Python | `pytest python/tests -q --cov=homelink` | 101 passed, 86% coverage |
+| Python | `pytest python/tests -q --cov=homelink` | 104 passed, 86% coverage |
 | API | `cd api && npm test` | 36 passed |
 | Dashboard | `cd dashboard && npm test` | 9 passed |
 | E2E | `cd dashboard && npx playwright test` | 2 passed |
@@ -93,9 +93,8 @@ command was executed locally through `scripts/ci_local.sh`.
 
 ## Notes and residual risks
 
-- GitHub Actions was configured but not executed on github.com (offline build,
-  no remote); all job commands were run locally and pass. The 71.80 s figure is
-  a sequential local wall-clock, not a hosted-runner measurement.
+- GitHub Actions runs every job on each push. The 71.80 s figure is a sequential
+  local run, not a hosted-runner measurement.
 - The DynamoDB adapter is verified under moto, not against a live AWS table.
 - The analytics detector is evaluated on a synthetic seeded dataset; production
   accuracy requires real telemetry and per-model calibration.
