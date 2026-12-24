@@ -6,7 +6,7 @@ Parameters:
   ApiKey:
     Type: String
     NoEcho: true
-    Default: dev-key
+    MinLength: 20
     Description: Value expected in the x-api-key header (local stand-in for a Cognito/IAM authorizer)
   MqttBrokerHost:
     Type: String
@@ -15,7 +15,7 @@ Parameters:
 
 Globals:
   Function:
-    Runtime: nodejs20.x
+    Runtime: nodejs22.x
     Architectures: [arm64]
     Timeout: 15
     MemorySize: 256
@@ -24,16 +24,6 @@ Globals:
         HOMELINK_API_KEY: !Ref ApiKey
         HOMELINK_MQTT_HOST: !Ref MqttBrokerHost
         HOMELINK_MQTT_PORT: "18831"
-    Policies:
-      - DynamoDBCrudPolicy:
-          TableName: !Ref HomeLinkTable
-      - Statement:
-          - Effect: Allow
-            Action:
-              - iot:Publish
-              - iot:Receive
-              - iot:Subscribe
-            Resource: !Sub "arn:aws:iot:${AWS::Region}:${AWS::AccountId}:topic/*"
 
 Resources:
   HomeLinkHttpApi:
@@ -82,11 +72,34 @@ Resources:
           Projection:
             ProjectionType: ALL
 
+  HomeLinkApiPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action:
+              - dynamodb:DeleteItem
+              - dynamodb:GetItem
+              - dynamodb:PutItem
+              - dynamodb:Query
+              - dynamodb:Scan
+              - dynamodb:UpdateItem
+            Resource:
+              - !GetAtt HomeLinkTable.Arn
+              - !Sub "${HomeLinkTable.Arn}/index/*"
+          - Effect: Allow
+            Action: iot:Publish
+            Resource: !Sub "arn:aws:iot:${AWS::Region}:${AWS::AccountId}:topic/*"
+
   ListDevicesFunction:
     Type: AWS::Serverless::Function
     Properties:
       CodeUri: ../dist/
       Handler: handlers/listDevices.handler
+      Policies:
+        - !Ref HomeLinkApiPolicy
       Description: GET /devices
       Events:
         ListDevices:
@@ -101,6 +114,8 @@ Resources:
     Properties:
       CodeUri: ../dist/
       Handler: handlers/getDevice.handler
+      Policies:
+        - !Ref HomeLinkApiPolicy
       Description: GET /devices/{id}
       Events:
         GetDevice:
@@ -115,6 +130,8 @@ Resources:
     Properties:
       CodeUri: ../dist/
       Handler: handlers/listRuns.handler
+      Policies:
+        - !Ref HomeLinkApiPolicy
       Description: GET /devices/{id}/runs?from&to
       Events:
         ListRuns:
@@ -129,6 +146,8 @@ Resources:
     Properties:
       CodeUri: ../dist/
       Handler: handlers/postCommand.handler
+      Policies:
+        - !Ref HomeLinkApiPolicy
       Description: POST /devices/{id}/commands
       Events:
         PostCommand:
@@ -143,6 +162,8 @@ Resources:
     Properties:
       CodeUri: ../dist/
       Handler: handlers/patchShadow.handler
+      Policies:
+        - !Ref HomeLinkApiPolicy
       Description: PATCH /devices/{id}/shadow
       Events:
         PatchShadow:
@@ -157,6 +178,8 @@ Resources:
     Properties:
       CodeUri: ../dist/
       Handler: handlers/triggerOta.handler
+      Policies:
+        - !Ref HomeLinkApiPolicy
       Description: POST /devices/{id}/ota
       Events:
         TriggerOta:
@@ -171,6 +194,8 @@ Resources:
     Properties:
       CodeUri: ../dist/
       Handler: handlers/getFleetAnalytics.handler
+      Policies:
+        - !Ref HomeLinkApiPolicy
       Description: GET /fleet/analytics
       Events:
         GetFleetAnalytics:
