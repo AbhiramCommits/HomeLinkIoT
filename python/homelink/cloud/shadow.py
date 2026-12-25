@@ -29,34 +29,35 @@ from homelink.cloud.store import Store, make_store, now_ms
 from homelink.contracts import ShadowDoc, ValidationError, validate_shadow, validate_telemetry
 
 SHADOW_ROOT = "$iot/things"
+AWS_SHADOW_ROOT = "$aws/things"
 
 
-def update_topic(thing_id: str) -> str:
-    return f"{SHADOW_ROOT}/{thing_id}/shadow/update"
+def update_topic(thing_id: str, root: str = SHADOW_ROOT) -> str:
+    return f"{root}/{thing_id}/shadow/update"
 
 
-def get_topic(thing_id: str) -> str:
-    return f"{SHADOW_ROOT}/{thing_id}/shadow/get"
+def get_topic(thing_id: str, root: str = SHADOW_ROOT) -> str:
+    return f"{root}/{thing_id}/shadow/get"
 
 
-def accepted_topic(thing_id: str) -> str:
-    return f"{SHADOW_ROOT}/{thing_id}/shadow/update/accepted"
+def accepted_topic(thing_id: str, root: str = SHADOW_ROOT) -> str:
+    return f"{root}/{thing_id}/shadow/update/accepted"
 
 
-def rejected_topic(thing_id: str) -> str:
-    return f"{SHADOW_ROOT}/{thing_id}/shadow/update/rejected"
+def rejected_topic(thing_id: str, root: str = SHADOW_ROOT) -> str:
+    return f"{root}/{thing_id}/shadow/update/rejected"
 
 
-def delta_topic(thing_id: str) -> str:
-    return f"{SHADOW_ROOT}/{thing_id}/shadow/update/delta"
+def delta_topic(thing_id: str, root: str = SHADOW_ROOT) -> str:
+    return f"{root}/{thing_id}/shadow/update/delta"
 
 
-def get_accepted_topic(thing_id: str) -> str:
-    return f"{SHADOW_ROOT}/{thing_id}/shadow/get/accepted"
+def get_accepted_topic(thing_id: str, root: str = SHADOW_ROOT) -> str:
+    return f"{root}/{thing_id}/shadow/get/accepted"
 
 
-def get_rejected_topic(thing_id: str) -> str:
-    return f"{SHADOW_ROOT}/{thing_id}/shadow/get/rejected"
+def get_rejected_topic(thing_id: str, root: str = SHADOW_ROOT) -> str:
+    return f"{root}/{thing_id}/shadow/get/rejected"
 
 
 def telemetry_topic(thing_id: str) -> str:

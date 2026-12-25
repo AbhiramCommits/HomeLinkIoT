@@ -2,9 +2,8 @@ import type { APIGatewayProxyEventV2 } from "aws-lambda";
 import { z } from "zod";
 import { getStore } from "../lib/store.js";
 import { requireDevice } from "../lib/devices.js";
-import { ApiError, getThingId, jsonResponse, parseBody, route } from "../lib/http.js";
-import { MqttError, publishMessages } from "../lib/mqtt.js";
-import { brokerConfig } from "../lib/config.js";
+import { getThingId, jsonResponse, parseBody, route } from "../lib/http.js";
+import { sendToDevice } from "../lib/cloud.js";
 import { buildFirmware, otaMessages } from "../lib/ota.js";
 
 const otaSchema = z
@@ -20,8 +19,8 @@ const otaSchema = z
 export const handler = route(async (event: APIGatewayProxyEventV2) => {
   const thingId = getThingId(event);
   const body = parseBody(event, otaSchema, { required: false });
-  const store = getStore();
-  requireDevice(store, thingId);
+  const store = await getStore();
+  await requireDevice(store, thingId);
 
   const build = buildFirmware(body.version, { corrupt: body.corrupt });
   const { messages, published, dropped } = otaMessages(
@@ -30,15 +29,7 @@ export const handler = route(async (event: APIGatewayProxyEventV2) => {
     `$iot/things/${thingId}/shadow/update`,
     `homelink/${thingId}/ota/chunk`,
   );
-  const { host, port } = brokerConfig();
-  try {
-    await publishMessages(messages, host, port, 5000);
-  } catch (error) {
-    if (error instanceof MqttError) {
-      throw new ApiError(503, "MQTT broker unavailable", { reason: error.message });
-    }
-    throw error;
-  }
+  await sendToDevice(messages, 5000);
   return jsonResponse(202, {
     device_id: thingId,
     ota: build.spec,

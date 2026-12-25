@@ -39,6 +39,12 @@ jobs:
     name: API (vitest)
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      dynamodb:
+        image: amazon/dynamodb-local:2.5.2
+        ports: ["8000:8000"]
+    env:
+      HOMELINK_TEST_DYNAMODB: http://127.0.0.1:8000
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -51,7 +57,7 @@ jobs:
         run: npm ci
       - name: Build
         working-directory: api
-        run: npm run build
+        run: npm run build && npm run bundle
       - name: Test with coverage
         working-directory: api
         run: npm run coverage

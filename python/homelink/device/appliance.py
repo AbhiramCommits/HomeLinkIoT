@@ -8,6 +8,7 @@ import json
 import threading
 import time
 import uuid
+from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from typing import Any
@@ -16,6 +17,8 @@ import numpy as np
 import paho.mqtt.client as mqtt
 
 from homelink.cloud.shadow import (
+    AWS_SHADOW_ROOT,
+    SHADOW_ROOT,
     accepted_topic,
     delta_topic,
     get_topic,
@@ -50,6 +53,15 @@ def ota_chunk_topic(thing_id: str) -> str:
     return f"homelink/{thing_id}/ota/chunk"
 
 
+@dataclass(frozen=True)
+class DeviceCertificate:
+    """The files a device needs to sign in to AWS IoT Core."""
+
+    ca_file: str | Path
+    cert_file: str | Path
+    key_file: str | Path
+
+
 class Appliance:
     def __init__(
         self,
@@ -64,8 +76,11 @@ class Appliance:
         ota_timeout: float = 3.0,
         sample_interval: float = 0.5,
         log: bool = False,
+        shadow_root: str = SHADOW_ROOT,
+        tls: DeviceCertificate | None = None,
     ) -> None:
         self.thing_id = thing_id
+        self.shadow_root = shadow_root
         self.broker_host = broker_host
         self.broker_port = broker_port
         self.spool_dir = Path(spool_dir)
@@ -125,6 +140,10 @@ class Appliance:
             clean_session=False,
             protocol=mqtt.MQTTv311,
         )
+        if tls is not None:
+            self.client.tls_set(
+                ca_certs=str(tls.ca_file), certfile=str(tls.cert_file), keyfile=str(tls.key_file)
+            )
         self.client.reconnect_delay_set(min_delay=0.5, max_delay=2)
         self.client.on_connect = self._on_connect
         self.client.on_disconnect = self._on_disconnect
@@ -202,14 +221,14 @@ class Appliance:
             return
         client.subscribe(
             [
-                (delta_topic(self.thing_id), 1),
-                (accepted_topic(self.thing_id), 1),
+                (delta_topic(self.thing_id, self.shadow_root), 1),
+                (accepted_topic(self.thing_id, self.shadow_root), 1),
                 (command_topic(self.thing_id), 1),
                 (ota_chunk_topic(self.thing_id), 1),
             ]
         )
         client.publish(
-            get_topic(self.thing_id),
+            get_topic(self.thing_id, self.shadow_root),
             json.dumps({"clientToken": f"get-{uuid.uuid4().hex[:8]}"}),
             qos=1,
         )
@@ -235,10 +254,10 @@ class Appliance:
     def _on_message(self, client: Any, userdata: Any, message: mqtt.MQTTMessage) -> None:
         topic = message.topic
         try:
-            if topic == delta_topic(self.thing_id):
+            if topic == delta_topic(self.thing_id, self.shadow_root):
                 payload = json.loads(message.payload)
                 self._apply_desired(payload.get("state") or {})
-            elif topic == accepted_topic(self.thing_id):
+            elif topic == accepted_topic(self.thing_id, self.shadow_root):
                 payload = json.loads(message.payload)
                 self._apply_desired(((payload.get("state") or {}).get("desired")) or {})
             elif topic == command_topic(self.thing_id):
@@ -559,7 +578,7 @@ class Appliance:
                 reported["ota"] = self._reported_ota
         payload = json.dumps({"state": {"reported": reported}}, separators=(",", ":"))
         if self._connected.is_set():
-            self.client.publish(update_topic(self.thing_id), payload, qos=1)
+            self.client.publish(update_topic(self.thing_id, self.shadow_root), payload, qos=1)
 
     # ---------------------------------------------------------------- OTA
     def _maybe_start_ota_locked(self, spec: dict[str, Any]) -> bool:
@@ -679,9 +698,14 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--spool-dir", default="device_spool")
     parser.add_argument("--fw-version", default="1.2.0")
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--ca", help="use AWS IoT Core: Amazon's root certificate")
+    parser.add_argument("--cert", help="device certificate")
+    parser.add_argument("--key", help="device private key")
     args = parser.parse_args(argv)
+    if (args.ca, args.cert, args.key).count(None) not in (0, 3):
+        parser.error("--ca, --cert and --key belong together")
     host, _, raw_port = args.broker.partition(":")
-    port = int(raw_port or 18831)
+    port = int(raw_port or (8883 if args.ca else 18831))
     appliance = Appliance(
         thing_id=args.thing,
         broker_host=host,
@@ -691,6 +715,8 @@ def main(argv: list[str] | None = None) -> None:
         fault=args.fault,
         seed=args.seed,
         log=True,
+        shadow_root=AWS_SHADOW_ROOT if args.ca else SHADOW_ROOT,
+        tls=DeviceCertificate(args.ca, args.cert, args.key) if args.ca else None,
     )
     appliance.set_credentials("local-dev", "local-dev")
     appliance.start()

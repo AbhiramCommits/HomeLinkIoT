@@ -2,9 +2,9 @@ import type { APIGatewayProxyEventV2 } from "aws-lambda";
 import { z } from "zod";
 import { getStore } from "../lib/store.js";
 import { deviceSummary, requireDevice } from "../lib/devices.js";
-import { ApiError, getThingId, jsonResponse, parseBody, route } from "../lib/http.js";
-import { MqttError, publishMessages, type OutgoingMessage } from "../lib/mqtt.js";
-import { brokerConfig } from "../lib/config.js";
+import { getThingId, jsonResponse, parseBody, route } from "../lib/http.js";
+import { sendToDevice } from "../lib/cloud.js";
+import type { OutgoingMessage } from "../lib/mqtt.js";
 
 const commandSchema = z
   .object({
@@ -25,11 +25,11 @@ const commandSchema = z
 export const handler = route(async (event: APIGatewayProxyEventV2) => {
   const thingId = getThingId(event);
   const body = parseBody(event, commandSchema);
-  const store = getStore();
-  const shadow = requireDevice(store, thingId);
-  const telemetry = store.getTelemetry(thingId);
+  const store = await getStore();
+  const shadow = await requireDevice(store, thingId);
+  const telemetry = await store.getTelemetry(thingId);
   const device = deviceSummary(thingId, shadow, telemetry);
-  const command = store.putCommand(thingId, body);
+  const command = await store.putCommand(thingId, body);
   const desiredCommand: Record<string, unknown> = {
     id: command.command_id,
     action: body.action,
@@ -50,15 +50,7 @@ export const handler = route(async (event: APIGatewayProxyEventV2) => {
     },
   ];
 
-  const { host, port } = brokerConfig();
-  try {
-    await publishMessages(messages, host, port);
-  } catch (error) {
-    if (error instanceof MqttError) {
-      throw new ApiError(503, "MQTT broker unavailable", { reason: error.message });
-    }
-    throw error;
-  }
+  await sendToDevice(messages);
 
   return jsonResponse(202, {
     device_id: thingId,
