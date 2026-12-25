@@ -5,9 +5,9 @@ import { getThingId, jsonResponse, route } from "../lib/http.js";
 
 export const handler = route(async (event: APIGatewayProxyEventV2) => {
   const thingId = getThingId(event);
-  const store = getStore();
-  const shadow = requireDevice(store, thingId);
-  const telemetry = store.getTelemetry(thingId);
+  const store = await getStore();
+  const shadow = await requireDevice(store, thingId);
+  const telemetry = await store.getTelemetry(thingId);
   const device = deviceSummary(thingId, shadow, telemetry);
   return jsonResponse(200, {
     device,

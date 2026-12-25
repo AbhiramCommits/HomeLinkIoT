@@ -1,8 +1,5 @@
-import fs from "node:fs";
-import path from "node:path";
 import { randomUUID } from "node:crypto";
-import Database from "better-sqlite3";
-import { databasePath } from "./config.js";
+import { databasePath, tableName } from "./config.js";
 
 export interface ShadowState {
   desired?: Record<string, unknown> | null;
@@ -60,113 +57,65 @@ export interface CommandRecord {
   [key: string]: unknown;
 }
 
+export interface Store {
+  getShadow(thingId: string): Promise<ShadowDoc | null>;
+  listShadows(): Promise<Array<{ thingId: string; shadow: ShadowDoc }>>;
+  getTelemetry(thingId: string): Promise<Telemetry | null>;
+  queryRuns(thingId: string, fromMs?: number, toMs?: number, limit?: number): Promise<RunRecord[]>;
+  putCommand(thingId: string, command: NewCommand): Promise<CommandRecord>;
+  close(): void;
+}
+
+export interface NewCommand {
+  action: string;
+  power_level?: number;
+}
+
 const TS_MAX = 9_999_999_999_999;
+
+export function timeKey(prefix: string, ms: number, id?: string): string {
+  const key = `${prefix}#${String(ms).padStart(13, "0")}`;
+  return id === undefined ? key : `${key}#${id}`;
+}
+
+/** First and last sort key of the runs that started in a time range. */
+export function runRange(fromMs?: number, toMs?: number): [string, string] {
+  return [timeKey("RUN", fromMs ?? 0), timeKey("RUN", toMs ?? TS_MAX, "\uffff")];
+}
 
 let lastCommandAt = 0;
 
-export class Store {
-  readonly file: string;
-  private readonly db: Database.Database;
-
-  constructor(file: string = databasePath()) {
-    this.file = file;
-    fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
-    this.db = new Database(file);
-    this.db.pragma("journal_mode = WAL");
-    this.db.pragma("busy_timeout = 5000");
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS homelink (
-        pk TEXT NOT NULL,
-        sk TEXT NOT NULL,
-        attrs TEXT NOT NULL,
-        thing_id TEXT,
-        ts INTEGER,
-        PRIMARY KEY (pk, sk)
-      );
-      CREATE INDEX IF NOT EXISTS thing_id_ts ON homelink (thing_id, ts);
-    `);
-  }
-
-  private getRow(pk: string, sk: string): { attrs: string } | undefined {
-    return this.db
-      .prepare("SELECT attrs FROM homelink WHERE pk = ? AND sk = ?")
-      .get(pk, sk) as { attrs: string } | undefined;
-  }
-
-  getShadow(thingId: string): ShadowDoc | null {
-    const row = this.getRow(`THING#${thingId}`, "SHADOW");
-    return row ? (JSON.parse(row.attrs) as ShadowDoc) : null;
-  }
-
-  listShadows(): Array<{ thingId: string; shadow: ShadowDoc }> {
-    const rows = this.db
-      .prepare("SELECT thing_id, attrs FROM homelink WHERE sk = 'SHADOW' ORDER BY thing_id")
-      .all() as Array<{ thing_id: string; attrs: string }>;
-    return rows
-      .filter((row) => Boolean(row.thing_id))
-      .map((row) => ({ thingId: row.thing_id, shadow: JSON.parse(row.attrs) as ShadowDoc }));
-  }
-
-  thingExists(thingId: string): boolean {
-    return this.getShadow(thingId) !== null;
-  }
-
-  getTelemetry(thingId: string): Telemetry | null {
-    const row = this.getRow(`THING#${thingId}`, "TELEMETRY#LATEST");
-    return row ? (JSON.parse(row.attrs) as Telemetry) : null;
-  }
-
-  queryRuns(thingId: string, fromMs?: number, toMs?: number, limit = 200): RunRecord[] {
-    const lower = `RUN#${String(fromMs ?? 0).padStart(13, "0")}`;
-    const upper = `RUN#${String(toMs ?? TS_MAX).padStart(13, "0")}#\uffff`;
-    const rows = this.db
-      .prepare(
-        `SELECT attrs FROM homelink
-         WHERE pk = ? AND sk >= ? AND sk <= ?
-         ORDER BY sk DESC LIMIT ?`,
-      )
-      .all(`THING#${thingId}`, lower, upper, limit) as Array<{ attrs: string }>;
-    return rows.map((row) => JSON.parse(row.attrs) as RunRecord);
-  }
-
-  putCommand(
-    thingId: string,
-    command: { action: string; power_level?: number },
-  ): CommandRecord {
-    lastCommandAt = Math.max(Date.now(), lastCommandAt + 1);
-    const record: CommandRecord = {
-      command_id: randomUUID().replaceAll("-", ""),
-      thing_id: thingId,
-      action: command.action,
-      ...(command.power_level !== undefined ? { power_level: command.power_level } : {}),
-      created_at: lastCommandAt,
-      status: "queued",
-    };
-    const key = `CMD#${String(record.created_at).padStart(13, "0")}#${record.command_id}`;
-    this.db
-      .prepare("INSERT INTO homelink (pk, sk, attrs, thing_id, ts) VALUES (?, ?, ?, ?, ?)")
-      .run(`COMMAND#${thingId}`, key, JSON.stringify(record), thingId, record.created_at);
-    return record;
-  }
-
-  close(): void {
-    this.db.close();
-  }
+export function commandRecord(thingId: string, command: NewCommand): CommandRecord {
+  lastCommandAt = Math.max(Date.now(), lastCommandAt + 1);
+  return {
+    command_id: randomUUID().replaceAll("-", ""),
+    thing_id: thingId,
+    action: command.action,
+    ...(command.power_level !== undefined ? { power_level: command.power_level } : {}),
+    created_at: lastCommandAt,
+    status: "queued",
+  };
 }
 
-let cached: { file: string; store: Store } | null = null;
+let cached: { key: string; store: Promise<Store> } | null = null;
 
-export function getStore(): Store {
-  const file = databasePath();
-  if (cached && cached.file === file) {
-    return cached.store;
+/** DynamoDB when HOMELINK_TABLE is set, otherwise the local SQLite file. */
+export function getStore(): Promise<Store> {
+  const table = tableName();
+  const key = table === null ? databasePath() : `dynamodb:${table}`;
+  if (cached?.key !== key) {
+    resetStoreCache();
+    // Loaded on demand: Lambda has no SQLite driver.
+    const store: Promise<Store> =
+      table === null
+        ? import("./sqliteStore.js").then((module) => new module.SqliteStore(key))
+        : import("./dynamoStore.js").then((module) => new module.DynamoStore(table));
+    cached = { key, store };
   }
-  cached?.store.close();
-  cached = { file, store: new Store(file) };
   return cached.store;
 }
 
 export function resetStoreCache(): void {
-  cached?.store.close();
+  void cached?.store.then((store) => store.close());
   cached = null;
 }

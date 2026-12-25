@@ -14,13 +14,13 @@ const querySchema = z
 
 export const handler = route(async (event: APIGatewayProxyEventV2) => {
   const thingId = getThingId(event);
-  const store = getStore();
-  requireDevice(store, thingId);
+  const store = await getStore();
+  await requireDevice(store, thingId);
   const query = parseQuery(event, querySchema);
   if (query.from !== undefined && query.to !== undefined && query.from > query.to) {
     throw new ApiError(400, "Invalid time range", { reason: "from must be <= to" });
   }
-  const runs = store.queryRuns(thingId, query.from, query.to, query.limit ?? 200);
+  const runs = await store.queryRuns(thingId, query.from, query.to, query.limit ?? 200);
   return jsonResponse(200, {
     device_id: thingId,
     from: query.from ?? null,

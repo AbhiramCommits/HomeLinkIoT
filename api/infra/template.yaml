@@ -7,11 +7,10 @@ Parameters:
     Type: String
     NoEcho: true
     MinLength: 20
-    Description: Value expected in the x-api-key header (local stand-in for a Cognito/IAM authorizer)
-  MqttBrokerHost:
+    Description: Value expected in the x-api-key header
+  IotEndpoint:
     Type: String
-    Default: 127.0.0.1
-    Description: Local broker host; in production this is the AWS IoT Core endpoint
+    Description: The account's data endpoint, from "aws iot describe-endpoint --endpoint-type iot:Data-ATS"
 
 Globals:
   Function:
@@ -22,13 +21,24 @@ Globals:
     Environment:
       Variables:
         HOMELINK_API_KEY: !Ref ApiKey
-        HOMELINK_MQTT_HOST: !Ref MqttBrokerHost
-        HOMELINK_MQTT_PORT: "18831"
+        HOMELINK_TABLE: !Ref HomeLinkTable
+        HOMELINK_IOT_ENDPOINT: !Ref IotEndpoint
+        HOMELINK_ANALYTICS_PATH: fleet.json
+    LoggingConfig:
+      LogGroup: !Ref HomeLinkLogs
 
 Resources:
+  HomeLinkLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      RetentionInDays: 7
+
   HomeLinkHttpApi:
     Type: AWS::Serverless::HttpApi
     Properties:
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 50
+        ThrottlingRateLimit: 25
       CorsConfiguration:
         AllowOrigins:
           - "*"
@@ -41,13 +51,15 @@ Resources:
           - x-api-key
           - content-type
 
-  # Mirrors python/homelink/cloud/store.py: single table, pk/sk, and a
-  # thing_id+ts GSI used for run-history queries.
+  # Same keys as python/homelink/cloud/store.py, plus one SAMPLE item per
+  # telemetry message that expires after a week.
   HomeLinkTable:
     Type: AWS::DynamoDB::Table
     Properties:
-      TableName: homelink
       BillingMode: PAY_PER_REQUEST
+      TimeToLiveSpecification:
+        AttributeName: expires_at
+        Enabled: true
       AttributeDefinitions:
         - AttributeName: pk
           AttributeType: S
@@ -80,24 +92,23 @@ Resources:
         Statement:
           - Effect: Allow
             Action:
-              - dynamodb:DeleteItem
               - dynamodb:GetItem
               - dynamodb:PutItem
               - dynamodb:Query
               - dynamodb:Scan
-              - dynamodb:UpdateItem
-            Resource:
-              - !GetAtt HomeLinkTable.Arn
-              - !Sub "${HomeLinkTable.Arn}/index/*"
+            Resource: !GetAtt HomeLinkTable.Arn
           - Effect: Allow
             Action: iot:Publish
-            Resource: !Sub "arn:aws:iot:${AWS::Region}:${AWS::AccountId}:topic/*"
+            Resource: !Sub "arn:aws:iot:${AWS::Region}:${AWS::AccountId}:topic/homelink/*"
+          - Effect: Allow
+            Action: iot:UpdateThingShadow
+            Resource: !Sub "arn:aws:iot:${AWS::Region}:${AWS::AccountId}:thing/*"
 
   ListDevicesFunction:
     Type: AWS::Serverless::Function
     Properties:
-      CodeUri: ../dist/
-      Handler: handlers/listDevices.handler
+      CodeUri: ../lambda/
+      Handler: listDevices.handler
       Policies:
         - !Ref HomeLinkApiPolicy
       Description: GET /devices
@@ -112,8 +123,8 @@ Resources:
   GetDeviceFunction:
     Type: AWS::Serverless::Function
     Properties:
-      CodeUri: ../dist/
-      Handler: handlers/getDevice.handler
+      CodeUri: ../lambda/
+      Handler: getDevice.handler
       Policies:
         - !Ref HomeLinkApiPolicy
       Description: GET /devices/{id}
@@ -128,8 +139,8 @@ Resources:
   ListRunsFunction:
     Type: AWS::Serverless::Function
     Properties:
-      CodeUri: ../dist/
-      Handler: handlers/listRuns.handler
+      CodeUri: ../lambda/
+      Handler: listRuns.handler
       Policies:
         - !Ref HomeLinkApiPolicy
       Description: GET /devices/{id}/runs?from&to
@@ -144,8 +155,8 @@ Resources:
   PostCommandFunction:
     Type: AWS::Serverless::Function
     Properties:
-      CodeUri: ../dist/
-      Handler: handlers/postCommand.handler
+      CodeUri: ../lambda/
+      Handler: postCommand.handler
       Policies:
         - !Ref HomeLinkApiPolicy
       Description: POST /devices/{id}/commands
@@ -160,8 +171,8 @@ Resources:
   PatchShadowFunction:
     Type: AWS::Serverless::Function
     Properties:
-      CodeUri: ../dist/
-      Handler: handlers/patchShadow.handler
+      CodeUri: ../lambda/
+      Handler: patchShadow.handler
       Policies:
         - !Ref HomeLinkApiPolicy
       Description: PATCH /devices/{id}/shadow
@@ -176,8 +187,8 @@ Resources:
   TriggerOtaFunction:
     Type: AWS::Serverless::Function
     Properties:
-      CodeUri: ../dist/
-      Handler: handlers/triggerOta.handler
+      CodeUri: ../lambda/
+      Handler: triggerOta.handler
       Policies:
         - !Ref HomeLinkApiPolicy
       Description: POST /devices/{id}/ota
@@ -192,8 +203,8 @@ Resources:
   GetFleetAnalyticsFunction:
     Type: AWS::Serverless::Function
     Properties:
-      CodeUri: ../dist/
-      Handler: handlers/getFleetAnalytics.handler
+      CodeUri: ../lambda/
+      Handler: getFleetAnalytics.handler
       Policies:
         - !Ref HomeLinkApiPolicy
       Description: GET /fleet/analytics
@@ -205,38 +216,60 @@ Resources:
             Path: /fleet/analytics
             Method: GET
 
-  # In production the IoT rule fans telemetry into the shadow/run ingest Lambda.
-  # The local equivalent lives in python/homelink/cloud/shadow.py.
-  HomeLinkTelemetryRule:
-    Type: AWS::IoT::TopicRule
+  # Stores every telemetry message and every accepted shadow change.
+  IngestFunction:
+    Type: AWS::Serverless::Function
     Properties:
-      TopicRulePayload:
-        RuleDisabled: false
-        Sql: "SELECT * FROM 'homelink/+/telemetry'"
-        Actions:
-          - Republish:
-              Topic: "homelink/archive/${topic(2)}/telemetry"
-              RoleArn: !GetAtt IoTRuleRole.Arn
+      CodeUri: ../lambda/
+      Handler: ingest.handler
+      Description: IoT Core to DynamoDB
+      Policies:
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:DeleteItem
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:Query
+              Resource: !GetAtt HomeLinkTable.Arn
+      Events:
+        Telemetry:
+          Type: IoTRule
+          Properties:
+            AwsIotSqlVersion: "2016-03-23"
+            Sql: "SELECT *, topic(2) AS thing FROM 'homelink/+/telemetry'"
+        Shadow:
+          Type: IoTRule
+          Properties:
+            AwsIotSqlVersion: "2016-03-23"
+            Sql: "SELECT *, topic(3) AS thing FROM '$aws/things/+/shadow/update/documents'"
 
-  IoTRuleRole:
-    Type: AWS::IAM::Role
+  # What a device certificate may do: only its own topics, under its own name.
+  DevicePolicy:
+    Type: AWS::IoT::Policy
     Properties:
-      AssumeRolePolicyDocument:
+      PolicyDocument:
         Version: "2012-10-17"
         Statement:
           - Effect: Allow
-            Principal:
-              Service: iot.amazonaws.com
-            Action: sts:AssumeRole
-      Policies:
-        - PolicyName: HomeLinkRepublish
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action:
-                  - iot:Publish
-                Resource: !Sub "arn:aws:iot:${AWS::Region}:${AWS::AccountId}:topic/homelink/archive/*"
+            Action: iot:Connect
+            Resource: !Sub "arn:aws:iot:${AWS::Region}:${AWS::AccountId}:client/${!iot:Connection.Thing.ThingName}"
+          - Effect: Allow
+            Action: iot:Publish
+            Resource:
+              - !Sub "arn:aws:iot:${AWS::Region}:${AWS::AccountId}:topic/homelink/${!iot:Connection.Thing.ThingName}/telemetry"
+              - !Sub "arn:aws:iot:${AWS::Region}:${AWS::AccountId}:topic/$aws/things/${!iot:Connection.Thing.ThingName}/shadow/*"
+          - Effect: Allow
+            Action: iot:Receive
+            Resource:
+              - !Sub "arn:aws:iot:${AWS::Region}:${AWS::AccountId}:topic/homelink/${!iot:Connection.Thing.ThingName}/*"
+              - !Sub "arn:aws:iot:${AWS::Region}:${AWS::AccountId}:topic/$aws/things/${!iot:Connection.Thing.ThingName}/shadow/*"
+          - Effect: Allow
+            Action: iot:Subscribe
+            Resource:
+              - !Sub "arn:aws:iot:${AWS::Region}:${AWS::AccountId}:topicfilter/homelink/${!iot:Connection.Thing.ThingName}/*"
+              - !Sub "arn:aws:iot:${AWS::Region}:${AWS::AccountId}:topicfilter/$aws/things/${!iot:Connection.Thing.ThingName}/shadow/*"
 
 Outputs:
   ApiUrl:
@@ -245,6 +278,6 @@ Outputs:
   TableName:
     Description: Single-table DynamoDB table
     Value: !Ref HomeLinkTable
-  TelemetryRule:
-    Description: IoT Core telemetry rule
-    Value: !Ref HomeLinkTelemetryRule
+  DevicePolicy:
+    Description: IoT policy to attach to device certificates
+    Value: !Ref DevicePolicy

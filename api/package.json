@@ -8,6 +8,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "bundle": "rm -rf lambda && esbuild src/handlers/*.ts --bundle --platform=node --target=node22 --format=cjs --external:better-sqlite3 --outdir=lambda",
     "dev": "tsx src/local.ts",
     "start": "node dist/local.js",
     "test": "vitest run",
@@ -16,6 +17,9 @@
     "latency": "vitest run tests/latency.test.ts --reporter=verbose"
   },
   "dependencies": {
+    "@aws-sdk/client-dynamodb": "3.1197.0",
+    "@aws-sdk/client-iot-data-plane": "3.1197.0",
+    "@aws-sdk/lib-dynamodb": "3.1197.0",
     "better-sqlite3": "11.5.0",
     "cors": "2.8.5",
     "express": "4.21.1",
@@ -30,6 +34,7 @@
     "@types/supertest": "6.0.2",
     "@vitest/coverage-v8": "2.1.4",
     "ajv": "8.17.1",
+    "esbuild": "0.25.12",
     "supertest": "7.0.0",
     "tsx": "4.19.2",
     "typescript": "5.6.3",

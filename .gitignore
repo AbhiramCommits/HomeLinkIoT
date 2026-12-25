@@ -16,6 +16,7 @@ htmlcov/
 # Node
 node_modules/
 api/dist/
+api/lambda/
 dashboard/dist/
 dashboard/test-results/
 dashboard/playwright-report/

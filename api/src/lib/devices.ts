@@ -33,8 +33,8 @@ export function deviceSummary(
   };
 }
 
-export function requireDevice(store: Store, thingId: string): ShadowDoc {
-  const shadow = store.getShadow(thingId);
+export async function requireDevice(store: Store, thingId: string): Promise<ShadowDoc> {
+  const shadow = await store.getShadow(thingId);
   if (!shadow) {
     throw new ApiError(404, `Unknown device: ${thingId}`, { thing_id: thingId });
   }
