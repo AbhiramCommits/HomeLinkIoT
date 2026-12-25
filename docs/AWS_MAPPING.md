@@ -1,30 +1,22 @@
 # AWS mapping
 
-HomeLinkIoT runs entirely on localhost. Every local component is named and
-shaped to match a part of an AWS IoT stack. This document is the plan for that
-move. It has not been tried, and `api/infra/template.yaml` is not enough on its
-own: the API still reads a SQLite file and speaks plain MQTT to the local
-broker, and the telemetry rule only republishes messages. The API needs a
-DynamoDB store and an IoT Core client first.
+Every local part is shaped to match a part of AWS IoT. The rows marked "yes" ran
+on AWS on 24 December 2026 (`results/aws_run.json`). The others are a plan.
 
 ## Component map
 
-| Local component | File(s) | AWS production equivalent | What changes |
+| Local part | AWS part | Ran on AWS | What changes |
 | --- | --- | --- | --- |
-| MQTT 3.1.1 broker | `python/homelink/broker/server.py` | **AWS IoT Core** MQTT broker (TLS 8883) | X.509 mutual TLS, IoT policies, per-thing client IDs, 128 KB payload limit. Broker internals disappear. |
-| Device shadow service | `python/homelink/cloud/shadow.py` | **AWS IoT Device Shadow** | No code; topics change from `$iot/...` to `$aws/things/{thing}/shadow/...`. Versions, optimistic concurrency, deltas, null deletion, metadata timestamps, clientToken are already AWS-compatible. |
-| Telemetry topic | `homelink/{thing}/telemetry` | Custom IoT topic + **IoT Rules** | Add an IoT topic rule (`SELECT * FROM 'homelink/+/telemetry'`) with a Lambda action writing to DynamoDB. `infra/template.yaml` declares the rule. |
-| Single-table store (SQLite) | `python/homelink/cloud/store.py` | **DynamoDB** table `homelink` | Same `pk`/`sk` item model, same GSI (`thing_id` + `ts`). Swap `SqliteStore` for `DynamoDbStore`; the DynamoDB adapter is already implemented and tested under moto. |
-| Lambda handlers | `api/src/handlers/*.ts` | **Lambda** (`nodejs22.x`) behind **API Gateway HTTP API** | Same `APIGatewayProxyEventV2 -> APIGatewayProxyResultV2` signature. Deploy `api/infra/template.yaml` with SAM. One Lambda per route, exactly as mounted locally. |
-| Express adapter | `api/src/local.ts` | API Gateway routing | Delete for deployment; `infra/template.yaml` declares each route (`GET /devices`, `GET /devices/{id}`, ...). |
-| API key check | `api/src/lib/http.ts` | API Gateway authorizer + **Cognito** or IAM SigV4 | Replace `x-api-key` comparison with a JWT authorizer or IAM auth; the regex-level behaviour (401 before routing) is the same. |
-| Command path | `api/src/handlers/postCommand.ts` | Shadow update + IoT publish (or **AWS IoT Jobs**) | Same two messages: desired command in the shadow, and a QoS1 command publish to `homelink/{thing}/commands`. |
-| OTA publisher | `python/homelink/cloud/ota.py`, `api/src/lib/ota.ts` | **S3** firmware object + **AWS IoT Jobs** + code signing | Firmware moves to S3 versioned objects; OTA becomes an IoT Job with signed artifacts. Chunk/sha256 verification logic stays on the device. |
-| TypeScript MQTT client | `api/src/lib/mqtt.ts` | AWS IoT Core data plane | Add TLS + client certificate; same CONNECT/PUBLISH QoS1/SUBSCRIBE packet rules. |
-| BLE GATT provisioning | `python/homelink/device/ble.py` | Real BLE peripheral (BlueZ / CoreBluetooth) + **AWS Fleet Provisioning** | TCP transport becomes a real GATT server; the HKDF/Fernet passkey flow becomes BLE pairing plus claim certificates issued by Fleet Provisioning. |
-| Appliance simulator | `python/homelink/device/appliance.py` | Physical appliance firmware | The state machine, spool, shadow and OTA logic become embedded firmware; paho is replaced by the vendor MQTT stack. |
-| Fleet analytics batch | `python/homelink/analytics/` | **Glue / EMR / Athena** or a scheduled Lambda | The seeded generator and detector move to a scheduled job; outputs land in S3 and are served by the analytics Lambda. |
-| Dashboard | `dashboard/` | **S3 + CloudFront** (or Amplify) | Build once, upload `dist/`; point `VITE_API_URL` at the HTTP API. |
+| MQTT broker (`broker/server.py`) | IoT Core | yes | TLS with a certificate per device. The policy allows a device only its own topics. |
+| Shadow service (`cloud/shadow.py`) | IoT Device Shadow | yes | Topics start with `$aws` instead of `$iot`. |
+| Shadow service storing telemetry | IoT topic rules and the `ingest` Lambda | yes | Runs are worked out from the stored samples, because messages can arrive out of order. |
+| SQLite (`api/src/lib/sqliteStore.ts`) | DynamoDB (`dynamoStore.ts`) | yes | Same `pk`/`sk` items. Telemetry samples expire after 7 days. |
+| Handlers behind Express (`api/src/handlers`) | Lambda behind an API Gateway HTTP API | yes | Same handlers, bundled with esbuild. |
+| Firmware sender (`api/src/lib/ota.ts`) | IoT Core messages | yes | Same chunks and checksum. S3, IoT Jobs and signing would be the production way. |
+| Shared API key | Cognito or IAM | no | The AWS run also used the shared key. |
+| Pairing over TCP (`device/ble.py`) | Bluetooth and Fleet Provisioning | no | The AWS check creates the certificate itself. |
+| Fleet analytics | Glue, Athena or a scheduled Lambda | no | The API serves a file made on the laptop. |
+| Dashboard | S3 and CloudFront | no | |
 
 ## Shadow topic/state machine
 
@@ -65,22 +57,15 @@ pk                     sk                              item
 THING#<id>             SHADOW                          shadow document (JSON attr)
 THING#<id>             TELEMETRY#LATEST                latest telemetry (JSON attr)
 THING#<id>             RUN#<started_at:013d>#<run_id>   run history
+SAMPLE#<id>            (sent time and number)          one telemetry message (AWS only, 7 days)
 COMMAND#<id>           CMD#<created_at:013d>#<cmd_id>  command queue/audit
 ```
 
 GSI: `thing_id` (HASH) + `ts` (RANGE), projection ALL, matching
 `api/infra/template.yaml` and `python/homelink/cloud/store.py`.
 
-## Deployment steps
+## Deployment
 
-```bash
-cd api
-npm ci && npm run build
-sam build --template infra/template.yaml
-sam deploy --guided
-```
-
-Production substitutions (all deliberate, all documented in the README's
-limitations section): DynamoDB adapter instead of SQLite, TLS/X.509 for MQTT,
-Cognito/IAM instead of `x-api-key`, S3 + IoT Jobs for OTA, and Fleet
-Provisioning instead of the simulated BLE passkey exchange.
+`scripts/aws_up.sh` bundles the API and deploys `api/infra/template.yaml` with CloudFormation. It stops if the
+account has no budget. `scripts/aws_check.py` measures one simulated appliance and deletes its certificate.
+`scripts/aws_down.sh` deletes the stack and the bucket.

@@ -17,7 +17,8 @@ if [ "${1:-}" != "--yes" ]; then
   read -r -p "Create them? [y/N] " answer
   [ "$answer" = y ] || exit 1
 fi
-npm ci
+# The bundle needs no compiled packages.
+[ -x node_modules/.bin/esbuild ] || npm ci --ignore-scripts
 npm run bundle
 mkdir -p ../analytics/out
 [ ! -f ../analytics/out/fleet.json ] || cp ../analytics/out/fleet.json lambda/fleet.json
