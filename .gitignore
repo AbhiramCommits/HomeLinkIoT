@@ -47,3 +47,4 @@ bench/out/*.json
 .DS_Store
 .idea/
 .vscode/
+api/coverage/
