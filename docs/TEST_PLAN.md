@@ -6,7 +6,7 @@ better-sqlite3 11.5.0, Playwright 1.48.2.
 **Overall:** 151 automated tests: 104 Python, 36 API, 9 dashboard, 2 browser
 e2e. Python coverage 86%. All executed suites pass.
 
-Status legend: **PASS** = executed and green in this build; **PASS (local)** =
+Status legend: **PASS** = ran and passed in my runs; **PASS (local)** =
 run through `scripts/ci_local.sh`. GitHub Actions now runs the same commands on
 every push.
 
