@@ -1,7 +1,6 @@
 # HomeLinkIoT measured results
 
-Every number in this file was printed by a command run during this build. New
-measurements are appended as each step is completed; nothing is estimated.
+Every number in this file was printed by a command I ran. Nothing is estimated.
 
 ## Protocol & Broker
 
